@@ -63,3 +63,12 @@ C:\Users\zaneg\OneDrive\Desktop\CS-451R\backend\CS451-Backend\backend\obj\Debug\
 C:\Users\zaneg\OneDrive\Desktop\CS-451R\backend\CS451-Backend\backend\obj\Debug\net10.0\Backend.pdb
 C:\Users\zaneg\OneDrive\Desktop\CS-451R\backend\CS451-Backend\backend\obj\Debug\net10.0\Backend.genruntimeconfig.cache
 C:\Users\zaneg\OneDrive\Desktop\CS-451R\backend\CS451-Backend\backend\obj\Debug\net10.0\ref\Backend.dll
+C:\Users\zaneg\OneDrive\Desktop\CS-451R\backend\CS451-Backend\backend\bin\Debug\net10.0\Microsoft.AspNetCore.Authentication.JwtBearer.dll
+C:\Users\zaneg\OneDrive\Desktop\CS-451R\backend\CS451-Backend\backend\bin\Debug\net10.0\Microsoft.Bcl.Cryptography.dll
+C:\Users\zaneg\OneDrive\Desktop\CS-451R\backend\CS451-Backend\backend\bin\Debug\net10.0\Microsoft.IdentityModel.Abstractions.dll
+C:\Users\zaneg\OneDrive\Desktop\CS-451R\backend\CS451-Backend\backend\bin\Debug\net10.0\Microsoft.IdentityModel.JsonWebTokens.dll
+C:\Users\zaneg\OneDrive\Desktop\CS-451R\backend\CS451-Backend\backend\bin\Debug\net10.0\Microsoft.IdentityModel.Logging.dll
+C:\Users\zaneg\OneDrive\Desktop\CS-451R\backend\CS451-Backend\backend\bin\Debug\net10.0\Microsoft.IdentityModel.Protocols.dll
+C:\Users\zaneg\OneDrive\Desktop\CS-451R\backend\CS451-Backend\backend\bin\Debug\net10.0\Microsoft.IdentityModel.Protocols.OpenIdConnect.dll
+C:\Users\zaneg\OneDrive\Desktop\CS-451R\backend\CS451-Backend\backend\bin\Debug\net10.0\Microsoft.IdentityModel.Tokens.dll
+C:\Users\zaneg\OneDrive\Desktop\CS-451R\backend\CS451-Backend\backend\bin\Debug\net10.0\System.IdentityModel.Tokens.Jwt.dll
