@@ -1,18 +1,30 @@
 using Backend.Data;
-using Microsoft.EntityFrameworkCore;
-using Microsoft.Data.Sqlite;
-using Microsoft.AspNetCore.Authentication.JwtBearer;
-using Microsoft.IdentityModel.Tokens;
-using Microsoft.AspNetCore.Identity;
-using System.Text;
 using Backend.Models;
 using Backend.Services;
 
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Data.Sqlite;
+
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.RateLimiting;
+
+using Microsoft.IdentityModel.Tokens;
+
+using System.IdentityModel.Tokens.Jwt;
+using System.Threading.RateLimiting;
+using System.Text;
+
 var builder = WebApplication.CreateBuilder(args);
 
-// Register SQLite database with foreign-key enforcement.
+// ==========================================
+// Database configuration
+// ==========================================
+
 var connectionString =
-    builder.Configuration.GetConnectionString("DefaultConnection")
+    builder.Configuration.GetConnectionString(
+        "DefaultConnection"
+    )
     ?? throw new InvalidOperationException(
         "Database connection string is missing."
     );
@@ -24,10 +36,15 @@ var sqliteConnectionString =
     };
 
 builder.Services.AddDbContext<AppDbContext>(options =>
-    options.UseSqlite(sqliteConnectionString.ToString())
+    options.UseSqlite(
+        sqliteConnectionString.ToString()
+    )
 );
 
-// Allow React frontend to access the API
+// ==========================================
+// CORS configuration
+// ==========================================
+
 builder.Services.AddCors(options =>
 {
     options.AddPolicy("ReactPolicy", policy =>
@@ -37,66 +54,291 @@ builder.Services.AddCors(options =>
                 "http://localhost:3000"
             )
             .AllowAnyHeader()
-            .AllowAnyMethod();
+            .AllowAnyMethod()
+            .WithExposedHeaders("Retry-After");
     });
 });
 
-// Register API controllers
+// ==========================================
+// Application services
+// ==========================================
+
 builder.Services.AddControllers();
+
+builder.Services.AddProblemDetails();
+
+builder.Services.AddMemoryCache();
 
 builder.Services.AddScoped<FinancialReportingService>();
 
-// Register password hashing service
-builder.Services.AddScoped<IPasswordHasher<User>, PasswordHasher<User>>();
+builder.Services.AddSingleton<SessionSecurityService>();
 
-// Retrieve JWT configuration
+builder.Services.AddScoped<
+    IPasswordHasher<User>,
+    PasswordHasher<User>
+>();
+
+// ==========================================
+// JWT configuration
+// ==========================================
+
 var jwtKey = builder.Configuration["Jwt:Key"]
-    ?? throw new InvalidOperationException("JWT key is missing.");
+    ?? throw new InvalidOperationException(
+        "JWT key is missing."
+    );
 
 var jwtIssuer = builder.Configuration["Jwt:Issuer"]
-    ?? throw new InvalidOperationException("JWT issuer is missing.");
+    ?? throw new InvalidOperationException(
+        "JWT issuer is missing."
+    );
 
 var jwtAudience = builder.Configuration["Jwt:Audience"]
-    ?? throw new InvalidOperationException("JWT audience is missing.");
+    ?? throw new InvalidOperationException(
+        "JWT audience is missing."
+    );
 
-// Configure JWT authentication
-builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+builder.Services
+    .AddAuthentication(
+        JwtBearerDefaults.AuthenticationScheme
+    )
     .AddJwtBearer(options =>
     {
         options.MapInboundClaims = false;
 
-        options.TokenValidationParameters = new TokenValidationParameters
+        options.TokenValidationParameters =
+            new TokenValidationParameters
+            {
+                ValidateIssuer = true,
+                ValidateAudience = true,
+                ValidateLifetime = true,
+                ValidateIssuerSigningKey = true,
+
+                ValidIssuer = jwtIssuer,
+                ValidAudience = jwtAudience,
+
+                IssuerSigningKey =
+                    new SymmetricSecurityKey(
+                        Encoding.UTF8.GetBytes(jwtKey)
+                    ),
+
+                ValidAlgorithms = new[]
+                {
+                    SecurityAlgorithms.HmacSha256
+                },
+
+                ClockSkew = TimeSpan.Zero
+            };
+
+        options.Events = new JwtBearerEvents
         {
-            ValidateIssuer = true,
-            ValidateAudience = true,
-            ValidateLifetime = true,
-            ValidateIssuerSigningKey = true,
+            OnTokenValidated = async context =>
+            {
+                var principal = context.Principal;
 
-            ValidIssuer = jwtIssuer,
-            ValidAudience = jwtAudience,
+                string? userIdClaim = principal?
+                    .FindFirst(
+                        JwtRegisteredClaimNames.Sub
+                    )?.Value;
 
-            IssuerSigningKey = new SymmetricSecurityKey(
-                Encoding.UTF8.GetBytes(jwtKey)
-            ),
+                string? tokenId = principal?
+                    .FindFirst(
+                        JwtRegisteredClaimNames.Jti
+                    )?.Value;
 
-            ClockSkew = TimeSpan.Zero
+                string? passwordState = principal?
+                    .FindFirst(
+                        SessionSecurityService
+                            .PasswordStateClaim
+                    )?.Value;
+
+                if (!long.TryParse(
+                        userIdClaim,
+                        out long userId
+                    ) ||
+                    userId <= 0 ||
+                    string.IsNullOrWhiteSpace(tokenId) ||
+                    string.IsNullOrWhiteSpace(passwordState))
+                {
+                    context.Fail(
+                        "Invalid authentication session."
+                    );
+
+                    return;
+                }
+
+                var services =
+                    context.HttpContext.RequestServices;
+
+                var sessionSecurity =
+                    services.GetRequiredService<
+                        SessionSecurityService
+                    >();
+
+                if (sessionSecurity.IsRevoked(tokenId))
+                {
+                    context.Fail(
+                        "Authentication session revoked."
+                    );
+
+                    return;
+                }
+
+                var db = services.GetRequiredService<
+                    AppDbContext
+                >();
+
+                var passwordHash = await db.Passwords
+                    .AsNoTracking()
+                    .Where(p =>
+                        p.UserId == userId &&
+                        db.Users.Any(
+                            u => u.UserId == userId
+                        )
+                    )
+                    .Select(p => p.PasswordHash)
+                    .SingleOrDefaultAsync(
+                        context.HttpContext.RequestAborted
+                    );
+
+                if (passwordHash == null ||
+                    !sessionSecurity.ValidatePasswordState(
+                        userId,
+                        passwordHash,
+                        passwordState
+                    ))
+                {
+                    context.Fail(
+                        "Authentication session expired or revoked."
+                    );
+                }
+            }
         };
     });
 
 builder.Services.AddAuthorization();
+
+// ==========================================
+// Authentication rate limiting
+// ==========================================
+
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode =
+        StatusCodes.Status429TooManyRequests;
+
+    options.OnRejected = async (
+        context,
+        cancellationToken
+    ) =>
+    {
+        var response = context.HttpContext.Response;
+
+        if (context.Lease.TryGetMetadata(
+                MetadataName.RetryAfter,
+                out TimeSpan retryAfter))
+        {
+            response.Headers["Retry-After"] =
+                Math.Ceiling(
+                    retryAfter.TotalSeconds
+                ).ToString(
+                    System.Globalization.CultureInfo
+                        .InvariantCulture
+                );
+        }
+
+        await response.WriteAsJsonAsync(
+            new
+            {
+                message =
+                    "Too many requests. Please try again later."
+            },
+            cancellationToken
+        );
+    };
+
+    options.AddPolicy("login", context =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey:
+                GetIpAddress(context),
+            factory: _ => CreateLimiter(
+                5,
+                TimeSpan.FromMinutes(1)
+            )
+        )
+    );
+
+    options.AddPolicy("registration", context =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey:
+                GetIpAddress(context),
+            factory: _ => CreateLimiter(
+                5,
+                TimeSpan.FromMinutes(5)
+            )
+        )
+    );
+
+    options.AddPolicy("profile-update", context =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey:
+                GetUserPartition(context),
+            factory: _ => CreateLimiter(
+                5,
+                TimeSpan.FromMinutes(5)
+            )
+        )
+    );
+
+    options.AddPolicy("password-change", context =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey:
+                GetUserPartition(context),
+            factory: _ => CreateLimiter(
+                5,
+                TimeSpan.FromMinutes(5)
+            )
+        )
+    );
+
+    options.AddPolicy("account-deletion", context =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey:
+                GetUserPartition(context),
+            factory: _ => CreateLimiter(
+                3,
+                TimeSpan.FromMinutes(5)
+            )
+        )
+    );
+});
+
+// ==========================================
+// Application middleware
+// ==========================================
+
 var app = builder.Build();
 
-// Enable CORS
+// Return standardized server error responses.
+app.UseExceptionHandler();
+
+// Apply routing before endpoint-specific rate limiting.
+app.UseRouting();
+
 app.UseCors("ReactPolicy");
 
-// Enable authentication and authorization
+// Authentication must precede user-based rate limiting.
 app.UseAuthentication();
+
+app.UseRateLimiter();
+
 app.UseAuthorization();
 
-// Enable API controllers
+// ==========================================
+// API endpoints
+// ==========================================
+
 app.MapControllers();
 
-// Basic API test endpoint
 app.MapGet("/api/health", () =>
 {
     return Results.Ok(new
@@ -107,3 +349,39 @@ app.MapGet("/api/health", () =>
 });
 
 app.Run();
+
+// ==========================================
+// Rate-limiting helpers
+// ==========================================
+
+static string GetIpAddress(HttpContext context)
+{
+    return context.Connection.RemoteIpAddress?
+        .ToString()
+        ?? "unknown";
+}
+
+static string GetUserPartition(HttpContext context)
+{
+    string? userId = context.User.FindFirst(
+        JwtRegisteredClaimNames.Sub
+    )?.Value;
+
+    return context.User.Identity?.IsAuthenticated == true &&
+           !string.IsNullOrWhiteSpace(userId)
+        ? $"user:{userId}"
+        : $"ip:{GetIpAddress(context)}";
+}
+
+static FixedWindowRateLimiterOptions CreateLimiter(
+    int permitLimit,
+    TimeSpan window)
+{
+    return new FixedWindowRateLimiterOptions
+    {
+        PermitLimit = permitLimit,
+        Window = window,
+        QueueLimit = 0,
+        AutoReplenishment = true
+    };
+}

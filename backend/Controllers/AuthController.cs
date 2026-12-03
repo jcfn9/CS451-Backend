@@ -10,6 +10,8 @@ using Microsoft.IdentityModel.Tokens;
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Text;
+using Backend.Services;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace Backend.Controllers;
 
@@ -18,21 +20,28 @@ namespace Backend.Controllers;
 public class AuthController : ControllerBase
 {
     private readonly AppDbContext _db;
-    private readonly IPasswordHasher<User> _passwordHasher;
-    private readonly IConfiguration _configuration;
+
+private readonly IPasswordHasher<User> _passwordHasher;
+
+private readonly IConfiguration _configuration;
+
+private readonly SessionSecurityService _sessionSecurity;
 
     public AuthController(
         AppDbContext db,
         IPasswordHasher<User> passwordHasher,
-        IConfiguration configuration)
+        IConfiguration configuration,
+        SessionSecurityService sessionSecurity)
     {
         _db = db;
         _passwordHasher = passwordHasher;
         _configuration = configuration;
+        _sessionSecurity = sessionSecurity;
     }
 
     // POST: /api/auth/register
     [AllowAnonymous]
+    [EnableRateLimiting("registration")]
     [HttpPost("register")]
     public async Task<IActionResult> Register(
         [FromBody] RegisterRequest request)
@@ -104,11 +113,15 @@ public class AuthController : ControllerBase
 
         await transaction.CommitAsync();
 
-        return StatusCode(201, CreateAuthResponse(user));
+        return StatusCode(
+            201,
+            CreateAuthResponse(user, password.PasswordHash)
+        );
     }
 
     // POST: /api/auth/login
     [AllowAnonymous]
+    [EnableRateLimiting("login")]
     [HttpPost("login")]
     public async Task<IActionResult> Login(
         [FromBody] LoginRequest request)
@@ -177,7 +190,9 @@ public class AuthController : ControllerBase
             await _db.SaveChangesAsync();
         }
 
-        return Ok(CreateAuthResponse(user));
+        return Ok(
+            CreateAuthResponse(user, password.PasswordHash)
+        );
     }
 
     // GET: /api/auth/me
@@ -214,57 +229,104 @@ public class AuthController : ControllerBase
     }
 
     // Generate JWT authentication token
-    private string GenerateToken(User user)
+    private string GenerateToken(
+    User user,
+    string passwordHash)
+{
+    var claims = new[]
     {
-        var claims = new[]
-        {
-            new Claim(
-                JwtRegisteredClaimNames.Sub,
-                user.UserId.ToString()
-            ),
-            new Claim(
-                JwtRegisteredClaimNames.Email,
-                user.Email
-            ),
-            new Claim(
-                JwtRegisteredClaimNames.Jti,
-                Guid.NewGuid().ToString()
+        new Claim(
+            JwtRegisteredClaimNames.Sub,
+            user.UserId.ToString()
+        ),
+
+        new Claim(
+            JwtRegisteredClaimNames.Email,
+            user.Email
+        ),
+
+        new Claim(
+            JwtRegisteredClaimNames.Jti,
+            Guid.NewGuid().ToString()
+        ),
+
+        new Claim(
+            SessionSecurityService.PasswordStateClaim,
+            _sessionSecurity.CreatePasswordState(
+                user.UserId,
+                passwordHash
             )
-        };
+        )
+    };
 
-        var key = new SymmetricSecurityKey(
-            Encoding.UTF8.GetBytes(
-                _configuration["Jwt:Key"]!
-            )
-        );
+    var key = new SymmetricSecurityKey(
+        Encoding.UTF8.GetBytes(
+            _configuration["Jwt:Key"]!
+        )
+    );
 
-        var credentials = new SigningCredentials(
-            key,
-            SecurityAlgorithms.HmacSha256
-        );
+    var credentials = new SigningCredentials(
+        key,
+        SecurityAlgorithms.HmacSha256
+    );
 
-        var token = new JwtSecurityToken(
-            issuer: _configuration["Jwt:Issuer"],
-            audience: _configuration["Jwt:Audience"],
-            claims: claims,
-            expires: DateTime.UtcNow.AddHours(1),
-            signingCredentials: credentials
-        );
+    var token = new JwtSecurityToken(
+        issuer: _configuration["Jwt:Issuer"],
+        audience: _configuration["Jwt:Audience"],
+        claims: claims,
+        expires: DateTime.UtcNow.AddHours(1),
+        signingCredentials: credentials
+    );
 
-        return new JwtSecurityTokenHandler()
-            .WriteToken(token);
+    return new JwtSecurityTokenHandler()
+        .WriteToken(token);
+}
+
+    private AuthResponse CreateAuthResponse(
+    User user,
+    string passwordHash)
+{
+    return new AuthResponse
+    {
+        UserId = user.UserId,
+        FirstName = user.FirstName,
+        LastName = user.LastName,
+        Username = user.Username,
+        Email = user.Email,
+
+        Token = GenerateToken(
+            user,
+            passwordHash
+        )
+    };
+}
+
+// POST: /api/auth/logout
+[Authorize]
+[HttpPost("logout")]
+public IActionResult Logout()
+{
+    string? tokenId = User.FindFirst(
+        JwtRegisteredClaimNames.Jti
+    )?.Value;
+
+    string? expiration = User.FindFirst(
+        JwtRegisteredClaimNames.Exp
+    )?.Value;
+
+    if (string.IsNullOrWhiteSpace(tokenId) ||
+        !long.TryParse(expiration, out long expirationUnix))
+    {
+        return Unauthorized();
     }
 
-    private AuthResponse CreateAuthResponse(User user)
-    {
-        return new AuthResponse
-        {
-            UserId = user.UserId,
-            FirstName = user.FirstName,
-            LastName = user.LastName,
-            Username = user.Username,
-            Email = user.Email,
-            Token = GenerateToken(user)
-        };
-    }
+    _sessionSecurity.RevokeToken(
+        tokenId,
+        DateTimeOffset.FromUnixTimeSeconds(
+            expirationUnix
+        )
+    );
+
+    return NoContent();
+}
 }

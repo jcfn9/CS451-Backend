@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using System.IdentityModel.Tokens.Jwt;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace Backend.Controllers;
 
@@ -125,6 +126,7 @@ public class UsersController : ControllerBase
     // PUT /api/users/me
     // ==========================================
 
+    [EnableRateLimiting("profile-update")]
     [HttpPut("me")]
     public async Task<IActionResult> UpdateProfile(
         [FromBody] UpdateProfileRequest request,
@@ -240,6 +242,7 @@ public class UsersController : ControllerBase
     // PUT /api/users/me/password
     // ==========================================
 
+    [EnableRateLimiting("password-change")]
     [HttpPut("me/password")]
     public async Task<IActionResult> ChangePassword(
         [FromBody] ChangePasswordRequest request,
@@ -315,6 +318,7 @@ public class UsersController : ControllerBase
     // DELETE /api/users/me
     // ==========================================
 
+    [EnableRateLimiting("account-deletion")]
     [HttpDelete("me")]
     public async Task<IActionResult> DeleteAccount(
         [FromBody] DeleteAccountRequest request,
