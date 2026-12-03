@@ -1,0 +1,2 @@
+*.sh text eol=lf
+ai.env text eol=lf

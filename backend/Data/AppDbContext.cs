@@ -20,10 +20,42 @@ public class AppDbContext : DbContext
     public DbSet<Wishlist> Wishlists => Set<Wishlist>();
     public DbSet<WishlistItem> WishlistItems => Set<WishlistItem>();
     public DbSet<AIChat> AIChats => Set<AIChat>();
+    public DbSet<AiConversation> AiConversations => Set<AiConversation>();
+    public DbSet<AiMessage> AiMessages => Set<AiMessage>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
+
+        // AI assistant tables (created by AiSchemaInitializer).
+        modelBuilder.Entity<AiConversation>(entity =>
+        {
+            entity.ToTable("AI_Conversations");
+            entity.HasKey(e => e.ConversationId);
+            entity.Property(e => e.ConversationId).HasColumnName("conversation_id");
+            entity.Property(e => e.UserId).HasColumnName("user_id");
+            entity.Property(e => e.Title).HasColumnName("title");
+            entity.Property(e => e.CreatedAt).HasColumnName("created_at");
+            entity.Property(e => e.UpdatedAt).HasColumnName("updated_at");
+            entity.Property(e => e.HistorySummary).HasColumnName("history_summary");
+            entity.Property(e => e.SummarizedThroughMessageId).HasColumnName("summarized_through_message_id");
+            entity.HasMany(e => e.Messages)
+                .WithOne(m => m.Conversation)
+                .HasForeignKey(m => m.ConversationId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<AiMessage>(entity =>
+        {
+            entity.ToTable("AI_Messages");
+            entity.HasKey(e => e.MessageId);
+            entity.Property(e => e.MessageId).HasColumnName("message_id");
+            entity.Property(e => e.ConversationId).HasColumnName("conversation_id");
+            entity.Property(e => e.Role).HasColumnName("role");
+            entity.Property(e => e.Content).HasColumnName("content");
+            entity.Property(e => e.CreatedAt).HasColumnName("created_at");
+            entity.Property(e => e.TokenCount).HasColumnName("token_count");
+        });
 
         modelBuilder.Entity<User>(entity =>
         {

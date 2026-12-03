@@ -1,6 +1,7 @@
 using Backend.Data;
 using Backend.Models;
 using Backend.Services;
+using Backend.Services.AI;
 
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Data.Sqlite;
@@ -72,6 +73,9 @@ builder.Services.AddMemoryCache();
 builder.Services.AddScoped<FinancialReportingService>();
 
 builder.Services.AddSingleton<SessionSecurityService>();
+
+// AI assistant (provider chosen by "Ai:Provider": Mock or Ollama).
+builder.Services.AddAiAssistant(builder.Configuration);
 
 builder.Services.AddScoped<
     IPasswordHasher<User>,
@@ -300,6 +304,21 @@ builder.Services.AddRateLimiter(options =>
         )
     );
 
+    // AI chat: per user, configurable with "Ai:RequestsPerMinute".
+    int aiRequestsPerMinute = Math.Max(1,
+        builder.Configuration.GetValue<int?>("Ai:RequestsPerMinute") ?? 20);
+
+    options.AddPolicy("ai-chat", context =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey:
+                GetUserPartition(context),
+            factory: _ => CreateLimiter(
+                aiRequestsPerMinute,
+                TimeSpan.FromMinutes(1)
+            )
+        )
+    );
+
     options.AddPolicy("account-deletion", context =>
         RateLimitPartition.GetFixedWindowLimiter(
             partitionKey:
@@ -317,6 +336,25 @@ builder.Services.AddRateLimiter(options =>
 // ==========================================
 
 var app = builder.Build();
+
+// Create the AI assistant's tables if they don't exist yet. A failure here
+// only affects the assistant, so the rest of the site still starts.
+using (var scope = app.Services.CreateScope())
+{
+    try
+    {
+        await AiSchemaInitializer.EnsureCreatedAsync(
+            scope.ServiceProvider.GetRequiredService<AppDbContext>()
+        );
+    }
+    catch (Exception ex)
+    {
+        app.Logger.LogError(
+            ex,
+            "Could not create AI assistant tables; the assistant will not work."
+        );
+    }
+}
 
 // Return standardized server error responses.
 app.UseExceptionHandler();
@@ -385,3 +423,6 @@ static FixedWindowRateLimiterOptions CreateLimiter(
         AutoReplenishment = true
     };
 }
+
+// Lets the test project start the app with WebApplicationFactory<Program>.
+public partial class Program { }

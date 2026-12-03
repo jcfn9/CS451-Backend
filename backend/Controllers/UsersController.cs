@@ -414,6 +414,17 @@ public class UsersController : ControllerBase
             .Where(c => c.UserId == userId)
             .ExecuteDeleteAsync(cancellationToken);
 
+        // Delete AI assistant conversations and their messages.
+        await _db.AiMessages
+            .Where(m => _db.AiConversations.Any(c =>
+                c.ConversationId == m.ConversationId &&
+                c.UserId == userId))
+            .ExecuteDeleteAsync(cancellationToken);
+
+        await _db.AiConversations
+            .Where(c => c.UserId == userId)
+            .ExecuteDeleteAsync(cancellationToken);
+
         // Delete authentication credentials.
         await _db.Passwords
             .Where(p => p.UserId == userId)
