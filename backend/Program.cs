@@ -6,6 +6,7 @@ using Microsoft.IdentityModel.Tokens;
 using Microsoft.AspNetCore.Identity;
 using System.Text;
 using Backend.Models;
+using Backend.Services;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -32,6 +33,8 @@ builder.Services.AddCors(options =>
 
 // Register API controllers
 builder.Services.AddControllers();
+
+builder.Services.AddScoped<FinancialReportingService>();
 
 // Register password hashing service
 builder.Services.AddScoped<IPasswordHasher<User>, PasswordHasher<User>>();
