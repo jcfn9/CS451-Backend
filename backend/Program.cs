@@ -10,11 +10,21 @@ using Backend.Services;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// Register SQLite database
+// Register SQLite database with foreign-key enforcement.
+var connectionString =
+    builder.Configuration.GetConnectionString("DefaultConnection")
+    ?? throw new InvalidOperationException(
+        "Database connection string is missing."
+    );
+
+var sqliteConnectionString =
+    new SqliteConnectionStringBuilder(connectionString)
+    {
+        ForeignKeys = true
+    };
+
 builder.Services.AddDbContext<AppDbContext>(options =>
-    options.UseSqlite(
-        builder.Configuration.GetConnectionString("DefaultConnection")
-    )
+    options.UseSqlite(sqliteConnectionString.ToString())
 );
 
 // Allow React frontend to access the API
