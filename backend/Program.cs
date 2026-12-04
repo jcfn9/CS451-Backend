@@ -3,6 +3,10 @@ using Backend.Models;
 using Backend.Services;
 using Backend.Services.AI;
 
+using Microsoft.AspNetCore.HttpOverrides;
+using System.Net;
+
+
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Data.Sqlite;
 
@@ -17,6 +21,27 @@ using System.Threading.RateLimiting;
 using System.Text;
 
 var builder = WebApplication.CreateBuilder(args);
+// ==========================================
+// Reverse proxy configuration
+// ==========================================
+
+builder.Services.Configure<ForwardedHeadersOptions>(
+    options =>
+    {
+        options.ForwardedHeaders =
+            ForwardedHeaders.XForwardedFor |
+            ForwardedHeaders.XForwardedProto;
+
+        options.ForwardLimit = 1;
+
+        options.KnownIPNetworks.Clear();
+        options.KnownProxies.Clear();
+
+        // Trust only the local Nginx reverse proxy.
+        options.KnownProxies.Add(IPAddress.Loopback);
+        options.KnownProxies.Add(IPAddress.IPv6Loopback);
+    }
+);
 
 // ==========================================
 // Database configuration
@@ -46,19 +71,22 @@ builder.Services.AddDbContext<AppDbContext>(options =>
 // CORS configuration
 // ==========================================
 
-builder.Services.AddCors(options =>
+if (builder.Environment.IsDevelopment())
 {
-    options.AddPolicy("ReactPolicy", policy =>
+    builder.Services.AddCors(options =>
     {
-        policy.WithOrigins(
-                "http://localhost:5173",
-                "http://localhost:3000"
-            )
-            .AllowAnyHeader()
-            .AllowAnyMethod()
-            .WithExposedHeaders("Retry-After");
+        options.AddPolicy("ReactPolicy", policy =>
+        {
+            policy.WithOrigins(
+                    "http://localhost:5173",
+                    "http://localhost:3000"
+                )
+                .AllowAnyHeader()
+                .AllowAnyMethod()
+                .WithExposedHeaders("Retry-After");
+        });
     });
-});
+}
 
 // ==========================================
 // Application services
@@ -337,6 +365,10 @@ builder.Services.AddRateLimiter(options =>
 
 var app = builder.Build();
 
+// Process trusted reverse proxy headers before
+// authentication and IP-based rate limiting.
+app.UseForwardedHeaders();
+
 // Create the AI assistant's tables if they don't exist yet. A failure here
 // only affects the assistant, so the rest of the site still starts.
 using (var scope = app.Services.CreateScope())
@@ -362,7 +394,11 @@ app.UseExceptionHandler();
 // Apply routing before endpoint-specific rate limiting.
 app.UseRouting();
 
-app.UseCors("ReactPolicy");
+// Cross-origin requests are only needed in development.
+if (app.Environment.IsDevelopment())
+{
+    app.UseCors("ReactPolicy");
+}
 
 // Authentication must precede user-based rate limiting.
 app.UseAuthentication();
